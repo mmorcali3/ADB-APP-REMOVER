@@ -1,0 +1,10 @@
+# Kisisel cihaz yedekleri (seri numarasi ve kaldirilan paket gecmisi icerir)
+backups/
+
+# Cihazdaki uygulamalarin simge ve ad onbellegi
+cache/
+
+# Isletim sistemi gecici dosyalari
+.DS_Store
+Thumbs.db
+*.log

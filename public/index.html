@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Android Güvenli Uygulama Kaldırıcı (Anti-Bootloop)</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- TOP BAR -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">🛡️</div>
+        <div>
+          <h1>Güvenli Uygulama Kaldırıcı</h1>
+          <p class="subtitle">Bootloop korumalı sistem uygulaması temizleyici</p>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <div id="devicePill" class="device-pill disconnected">
+          <span class="dot"></span>
+          <span id="devicePillText">Cihaz aranıyor...</span>
+        </div>
+        <button id="btnRefresh" class="btn btn-ghost" title="Cihazı ve listeyi yenile">
+          ↻ Yenile
+        </button>
+        <button id="btnEmergency" class="btn btn-outline-danger" title="Acil kurtarma komutları">
+          🚑 Acil Kurtarma
+        </button>
+      </div>
+    </header>
+
+    <!-- CONNECTION / WAITING VIEW -->
+    <main id="connectScreen" class="connect-screen hidden">
+      <div class="connect-card">
+        <div id="connectIcon" class="connect-icon">📱</div>
+        <h2 id="connectTitle">Telefon Bekleniyor...</h2>
+        <p id="connectDesc" class="connect-desc">
+          Bilgisayarınız telefonunuzu ADB üzerinden henüz görmüyor.
+        </p>
+
+        <div id="connectSteps" class="connect-steps">
+          <div class="step-item">
+            <span class="step-num">1</span>
+            <div>
+              <strong>USB Hata Ayıklamayı Açın</strong>
+              <p>Telefonunuzda <em>Ayarlar → Geliştirici Seçenekleri → USB Hata Ayıklama</em> seçeneğini açın.</p>
+            </div>
+          </div>
+          <div class="step-item">
+            <span class="step-num">2</span>
+            <div>
+              <strong>Ekrandaki İzni Onaylayın</strong>
+              <p>Telefon ekranında çıkan <em>"USB hata ayıklamasına izin verilsin mi?"</em> uyarısında <strong>Her zaman izin ver</strong> diyerek onaylayın.</p>
+            </div>
+          </div>
+          <div class="step-item">
+            <span class="step-num">3</span>
+            <div>
+              <strong>Root Yetkisi (İsteğe Bağlı ama Hazır)</strong>
+              <p>Kabuğa (Shell) verdiğiniz root izni otomatik algılanır. Onay penceresi çıkarsa <em>İzin Ver</em> deyin.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="connect-actions">
+          <button id="btnRetryConnect" class="btn btn-primary">↻ Tekrar Tara</button>
+          <span class="auto-poll-hint">Her 3 saniyede bir otomatik kontrol ediliyor...</span>
+        </div>
+      </div>
+    </main>
+
+    <!-- MAIN DASHBOARD -->
+    <main id="dashboard" class="dashboard hidden">
+      <!-- ANTI-BOOTLOOP SHIELD BANNER + REMOVAL MODE -->
+      <section class="shield-panel">
+        <div class="shield-info">
+          <div class="shield-title">
+            <span class="badge badge-safe">Bootloop Koruması Aktif</span>
+            <span id="rootBadge" class="badge badge-root">Root kontrol ediliyor...</span>
+            <span id="guardStats" class="guard-stats"></span>
+          </div>
+          <p class="shield-text">
+            Bu sistem telefonun <code>/system</code> dosyalarını silmez. Uygulamaları güvenli kullanıcı katmanında kaldırır veya dondurur;
+            kritik çekirdek paketler, tek kalan başlatıcı ve tek kalan klavye kilitlidir. Kaldırdığınız her sistem uygulamasını <strong>1 tıkla geri yükleyebilirsiniz</strong>.
+          </p>
+        </div>
+
+        <div class="mode-selector" role="radiogroup" aria-label="Kaldırma yöntemi">
+          <label class="mode-card active" data-mode="uninstall_user">
+            <input type="radio" name="removalMode" value="uninstall_user" checked />
+            <div class="mode-header">
+              <span>🛡️ Güvenli Kaldır</span>
+              <span class="tag-rec">Önerilen</span>
+            </div>
+            <small>Uygulama tamamen kaybolur ve durur, sistem bölümü bozulmaz, 1 tıkla geri gelir.</small>
+          </label>
+
+          <label class="mode-card" data-mode="disable">
+            <input type="radio" name="removalMode" value="disable" />
+            <div class="mode-header">
+              <span>🧊 Sadece Dondur</span>
+            </div>
+            <small>Uygulamayı ve verilerini silmeden devre dışı bırakır. En risksiz test yöntemi.</small>
+          </label>
+
+          <label id="systemlessModeCard" class="mode-card disabled-mode" data-mode="systemless">
+            <input type="radio" name="removalMode" value="systemless" disabled />
+            <div class="mode-header">
+              <span>🧩 Systemless Modül</span>
+              <span class="tag-root">Root</span>
+            </div>
+            <small id="systemlessHint">Magisk / KernelSU / APatch modülü ile ROM’a dokunmadan gizler.</small>
+          </label>
+        </div>
+      </section>
+
+      <!-- TABS -->
+      <nav class="tabs-bar">
+        <button class="tab-btn active" data-tab="system_launcher">
+          📱 Menüdeki Sistem Uygulamaları <span id="cntSystemLauncher" class="tab-count">0</span>
+        </button>
+        <button class="tab-btn" data-tab="system_all">
+          ⚙️ Tüm Sistem Paketleri <span id="cntSystemAll" class="tab-count">0</span>
+        </button>
+        <button class="tab-btn" data-tab="user">
+          📦 Kullanıcı Uygulamaları <span id="cntUser" class="tab-count">0</span>
+        </button>
+        <button class="tab-btn" data-tab="removed">
+          ♻️ Kaldırılanlar &amp; Geri Yükle <span id="cntRemoved" class="tab-count">0</span>
+        </button>
+        <button class="tab-btn" data-tab="backups">
+          🗂️ Yedek Geçmişi <span id="cntBackups" class="tab-count">0</span>
+        </button>
+      </nav>
+
+      <!-- FILTER & SEARCH TOOLBAR -->
+      <section id="filterBar" class="toolbar">
+        <div class="search-wrap">
+          <span class="search-icon">🔍</span>
+          <input
+            id="searchInput"
+            type="text"
+            placeholder="Uygulama adı, paket adı veya açıklama ara... (örn: bixby, facebook, samsung)"
+            autocomplete="off"
+          />
+          <button id="btnClearSearch" class="clear-search hidden" title="Temizle">✕</button>
+        </div>
+
+        <div class="safety-chips" id="safetyChips">
+          <button class="chip active" data-level="all">Tümü</button>
+          <button class="chip chip-safe" data-level="safe">🟢 Güvenli</button>
+          <button class="chip chip-caution" data-level="caution">🟡 Dikkatli Ol</button>
+          <button class="chip chip-risky" data-level="risky">🟠 Riskli</button>
+          <button class="chip chip-critical" data-level="critical">🔴 Kritik (Kilitli)</button>
+        </div>
+
+        <div class="toolbar-actions">
+          <button id="btnSelectSafe" class="btn btn-safe-outline" title="Ekranda görünen tüm güvenli (yeşil) uygulamaları seç">
+            ✨ Güvenlileri Seç
+          </button>
+          <button id="btnClearSelection" class="btn btn-ghost hidden">
+            Seçimi Temizle
+          </button>
+          <div class="view-toggle" title="Görünüm değiştir">
+            <button id="btnViewGrid" class="view-btn active" data-view="grid">⊞ Kart</button>
+            <button id="btnViewList" class="view-btn" data-view="list">☰ Liste</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- LOADING SKELETON -->
+      <div id="loadingBanner" class="loading-banner hidden">
+        <div class="spinner"></div>
+        <span>Telefonunuzdaki uygulamalar ve güvenlik sınıflandırmaları okunuyor...</span>
+      </div>
+
+      <!-- APPS GRID / LIST -->
+      <section id="appsContainer" class="apps-grid"></section>
+
+      <!-- BACKUPS VIEW -->
+      <section id="backupsContainer" class="backups-panel hidden"></section>
+
+      <!-- EMPTY STATE -->
+      <div id="emptyState" class="empty-state hidden">
+        <div class="empty-icon">🔎</div>
+        <h3 id="emptyTitle">Bu filtreye uyan uygulama bulunamadı</h3>
+        <p id="emptyDesc">Arama metnini veya güvenlik filtresini değiştirmeyi deneyin.</p>
+      </div>
+    </main>
+
+    <!-- STICKY BOTTOM ACTION BAR -->
+    <div id="selectionBar" class="selection-bar hidden">
+      <div class="selection-summary">
+        <strong id="selCountText">0 uygulama seçildi</strong>
+        <span id="selBreakdown" class="sel-breakdown"></span>
+      </div>
+      <div class="selection-actions">
+        <button id="btnBarClear" class="btn btn-ghost">Vazgeç</button>
+        <button id="btnBarExecute" class="btn btn-danger">
+          🗑️ Seçilenleri Güvenle Kaldır
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- CONFIRMATION MODAL -->
+  <div id="confirmModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="confirmTitle">Seçilen Uygulamaları Kaldır</h2>
+        <button class="modal-close" data-close-modal="confirmModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="confirmModeSummary" class="confirm-mode-box"></div>
+        <div id="confirmRiskBox" class="risk-warning-box hidden">
+          <strong>⚠️ Dikkat: Riskli (Turuncu) uygulama seçtiniz!</strong>
+          <p>Aşağıdaki turuncu işaretli uygulamalar bazı sistem özelliklerini veya başka uygulamaları etkileyebilir. Sorun yaşarsanız "Kaldırılanlar &amp; Geri Yükle" sekmesinden 1 tıkla geri alabilirsiniz.</p>
+          <label class="risk-checkbox">
+            <input type="checkbox" id="chkConfirmRisky" />
+            <span>Olası etkileri okudum, seçilen riskli uygulamalarla devam etmek istiyorum.</span>
+          </label>
+        </div>
+
+        <div id="confirmList" class="confirm-app-list"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" data-close-modal="confirmModal">İptal</button>
+        <button id="btnConfirmRun" class="btn btn-danger">Evet, Şimdi Uygula</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- RESULT MODAL -->
+  <div id="resultModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="resultTitle">İşlem Sonucu</h2>
+        <button class="modal-close" data-close-modal="resultModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="resultSummary" class="result-summary"></div>
+        <div id="resultList" class="result-list"></div>
+      </div>
+      <div class="modal-footer">
+        <button id="btnUndoLastBackup" class="btn btn-outline-warning hidden">↩️ Bu İşlemi Geri Al</button>
+        <button class="btn btn-primary" data-close-modal="resultModal">Tamam</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- EMERGENCY RECOVERY MODAL -->
+  <div id="emergencyModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>🚑 Acil Kurtarma Rehberi</h2>
+        <button class="modal-close" data-close-modal="emergencyModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-intro">
+          Bu araç sistem bölümünüzü (<code>/system</code>) değiştirmediği için telefonunuz normalde bootloopa girmez.
+          Yine de kaldırdığınız bir uygulamadan sonra beklenmeyen bir hata yaşarsanız, aşağıdakilerden biriyle her şeyi anında geri alabilirsiniz:
+        </p>
+
+        <div class="recovery-block">
+          <h4>1. Uygulama İçinden (En Kolay)</h4>
+          <p><strong>♻️ Kaldırılanlar &amp; Geri Yükle</strong> veya <strong>🗂️ Yedek Geçmişi</strong> sekmesinden istediğiniz uygulamayı ya da tüm grubu 1 tıkla geri yükleyin.</p>
+        </div>
+
+        <div class="recovery-block">
+          <h4>2. Tek Bir Paketi ADB ile Geri Getirme</h4>
+          <pre><code>adb shell cmd package install-existing --user 0 PAKET_ADI
+adb shell pm enable PAKET_ADI</code></pre>
+        </div>
+
+        <div class="recovery-block">
+          <h4>3. Systemless Modül Kullanıldıysa (Magisk / KernelSU / APatch)</h4>
+          <p>Telefonu <strong>Güvenli Modda</strong> açın (tüm modülleri otomatik kapatır) veya ADB/Recovery’den şu komutu çalıştırın:</p>
+          <pre><code>adb shell su -c "rm -rf /data/adb/modules/safe_debloater"
+adb reboot</code></pre>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-primary" data-close-modal="emergencyModal">Anladım</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST -->
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
